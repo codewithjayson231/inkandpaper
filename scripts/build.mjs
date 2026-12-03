@@ -331,6 +331,21 @@ function renderSitemap(articles) {
         '\n</urlset>\n';
 }
 
+// Add ?v=<content hash> to the app's scripts and stylesheet in every HTML
+// page, so browsers never mix a new page with an old cached app.js.
+const VERSIONED_ASSETS = ['app.js', 'config.js', 'slug.js', 'styles.css'];
+let assetVersions = {};
+
+function versionAssets(html) {
+    for (const f of VERSIONED_ASSETS) {
+        const v = assetVersions[f];
+        if (!v) continue;
+        html = html.split('src="/' + f + '"').join('src="/' + f + '?v=' + v + '"')
+                   .split('href="/' + f + '"').join('href="/' + f + '?v=' + v + '"');
+    }
+    return html;
+}
+
 function fingerprint(dir) {
     const hash = crypto.createHash('sha256');
     const walk = d => fs.readdirSync(d, { withFileTypes: true })
@@ -363,6 +378,12 @@ async function main() {
         if (!fs.existsSync(src)) fail('Missing ' + f);
         fs.copyFileSync(src, path.join(OUT_DIR, f));
     }
+    assetVersions = Object.fromEntries(VERSIONED_ASSETS.map(f => [f,
+        crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, f))).digest('hex').slice(0, 10)]));
+    for (const f of ['index.html', '404.html']) {
+        const out = path.join(OUT_DIR, f);
+        fs.writeFileSync(out, versionAssets(fs.readFileSync(out, 'utf8')));
+    }
 
     const slugs = assignSlugs(articles);
     articles.forEach(a => {
@@ -380,7 +401,7 @@ async function main() {
     // Newest first, like the site.
     articles.sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')));
 
-    const template = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const template = versionAssets(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'));
     for (const a of articles) {
         const page = renderArticlePage(template, a, relatedFor(a, articles));
         fs.writeFileSync(path.join(OUT_DIR, 'article', a.slug, 'index.html'), page);
