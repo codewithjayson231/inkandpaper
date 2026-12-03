@@ -4244,3 +4244,36 @@ tr:hover td {
         transform: translateY(0);
     }
 }
+
+/* Not-found pages (in-app "Story not found" and 404.html): the shared
+   .btn-primary/.btn-secondary use admin colours, which don't exist on the
+   public site, so give them public colours here. */
+.public-site .notfound-actions .btn-primary,
+.public-site .notfound-actions .btn-secondary {
+    display: inline-block;
+    padding: 0.875rem 1.5rem;
+    border-radius: 999px;
+    font-size: 0.95rem;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+}
+.public-site .notfound-actions .btn-primary {
+    background: var(--color-ink);
+    color: var(--color-paper);
+    border: 1px solid var(--color-ink);
+}
+.public-site .notfound-actions .btn-secondary {
+    background: transparent;
+    color: var(--color-ink);
+    border: 1px solid var(--color-warm);
+}
+.public-dark .notfound-actions .btn-primary {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    border-color: var(--color-paper);
+}
+.public-dark .notfound-actions .btn-secondary {
+    color: var(--color-paper);
+    border-color: rgba(255, 255, 255, 0.2);
+}

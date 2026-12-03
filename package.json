@@ -1,0 +1,11 @@
+{
+  "name": "inkandpaper",
+  "private": true,
+  "description": "Ink & Paper Stories — inkandpaper.work",
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

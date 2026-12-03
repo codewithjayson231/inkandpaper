@@ -3,11 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Ink & Paper Stories — Untold Stories from Kenya, Meaningful Essays & African Perspectives</title>
-    
+
     <!-- Favicon -->
-    <link rel="icon" type="image/png" href="./logo.png">
-    <link rel="apple-touch-icon" href="./logo.png">
+    <link rel="icon" type="image/png" href="/logo.png">
+    <link rel="apple-touch-icon" href="/logo.png">
+
+    <!-- PAGE-SEO:START (scripts/build.mjs replaces this block on article pages) -->
+    <title>Ink & Paper Stories — Untold Stories from Kenya, Meaningful Essays & African Perspectives</title>
     
     <!-- SEO Meta Tags -->
     <meta name="description" content="Ink & Paper Stories — Untold stories from Kenya and beyond. A digital sanctuary for African perspectives, thoughtful essays, fiction, and voices from East Africa the world almost forgot.">
@@ -74,6 +76,7 @@
         }
     }
     </script>
+    <!-- PAGE-SEO:END -->
     
     <!-- JSON-LD Structured Data — Organization -->
     <script type="application/ld+json">
@@ -108,18 +111,21 @@
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700&family=Source+Sans+3:wght@300;400;500;600&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     
     <!-- Styles -->
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
     <!-- App Container -->
     <div id="app">
+        <!-- APP:START -->
         <!-- Loading State -->
         <div class="loading-screen">
             <div class="loading-spinner"></div>
             <p>Loading...</p>
         </div>
+        <!-- APP:END -->
     </div>
 
+    <!-- NOSCRIPT:START -->
     <!-- Noscript fallback for SEO crawlers -->
     <noscript>
         <div style="max-width:800px;margin:4rem auto;padding:2rem;font-family:Georgia,serif;">
@@ -140,18 +146,23 @@
             <p>Visit <a href="https://inkandpaper.work">inkandpaper.work</a> — Please enable JavaScript to browse our articles.</p>
         </div>
     </noscript>
+    <!-- NOSCRIPT:END -->
 
     <!-- Firebase SDK -->
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     
     <!-- jsPDF for certificate generation -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
     
     <!-- Configuration -->
-    <script src="config.js"></script>
+    <script src="/config.js"></script>
+    
+    <!-- Article URL helpers (shared with the build script) -->
+    <script src="/slug.js"></script>
     
     <!-- Main Application -->
-    <script src="app.js"></script>
+    <script src="/app.js"></script>
 </body>
 </html>

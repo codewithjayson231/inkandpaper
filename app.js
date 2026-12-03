@@ -10,6 +10,10 @@ let commentsRef;
 let likesRef;
 let reactionsRef;
 
+// Canonical site address — all share links, canonical tags and the sitemap use it.
+const SITE_URL = (window.InkSlug && window.InkSlug.SITE_URL) || 'https://inkandpaper.work';
+const DEFAULT_OG_IMAGE = SITE_URL + '/og-image.png';
+
 function initFirebase() {
     try {
         firebase.initializeApp(firebaseConfig);
@@ -93,6 +97,8 @@ let analytics = {
 
 let state = {
     isAdmin: false,
+    adminUser: null,      // Firebase Auth user when the admin is signed in
+    authReady: false,
     currentView: 'home',
     selectedArticle: null,
     selectedCategory: 'All',
@@ -146,8 +152,16 @@ let state = {
 // FIREBASE DATA OPERATIONS
 // =============================================
 
-function loadArticles() {
-    articlesRef.on('value', (snapshot) => {
+let articlesQuery = null;
+let resolveRouteOnNextLoad = true;
+
+// Visitors only ask for PUBLISHED articles — drafts and scheduled articles are
+// readable only by the signed-in admin (see database.rules.json).
+function loadArticles(includeDrafts) {
+    if (articlesQuery) articlesQuery.off();
+    articlesQuery = includeDrafts ? articlesRef : articlesRef.orderByChild('status').equalTo('published');
+    resolveRouteOnNextLoad = true;
+    articlesQuery.on('value', (snapshot) => {
         const data = snapshot.val();
         if (data) {
             articles = Object.keys(data).map(key => ({
@@ -158,11 +172,22 @@ function loadArticles() {
         } else {
             articles = [];
         }
+        slugCache = null;
         state.loading = false;
         state.error = null;
-        render();
+        // A direct link (or a static article page) is routed before any
+        // articles have loaded, so resolve the article again once they arrive.
+        const resolveRoute = resolveRouteOnNextLoad;
+        resolveRouteOnNextLoad = false;
+        if (resolveRoute && state.currentView === 'detail') {
+            handleRoute({ keepScroll: true });
+        } else {
+            render();
+        }
     }, (error) => {
         console.error('Error loading articles:', error);
+        // On a static article page, keep showing the pre-rendered article.
+        if (document.getElementById('app').hasAttribute('data-prerendered')) return;
         state.error = 'Failed to load articles. Please check your Firebase configuration.';
         state.loading = false;
         render();
@@ -363,21 +388,21 @@ function closeShareDropdown() {
 }
 
 function shareOnFacebook(article) {
-    const url = encodeURIComponent(window.location.href);
+    const url = encodeURIComponent(getArticleUrl(article));
     const text = encodeURIComponent(article.title);
     window.open(`https://www.facebook.com/sharer/sharer.php?u=${url}&quote=${text}`, '_blank', 'width=600,height=400');
     closeShareDropdown();
 }
 
 function shareOnTwitter(article) {
-    const url = encodeURIComponent(window.location.href);
+    const url = encodeURIComponent(getArticleUrl(article));
     const text = encodeURIComponent(article.title + ' — ' + (article.excerpt || '').substring(0, 100));
     window.open(`https://twitter.com/intent/tweet?url=${url}&text=${text}`, '_blank', 'width=600,height=400');
     closeShareDropdown();
 }
 
 function shareOnWhatsApp(article) {
-    const url = window.location.href;
+    const url = getArticleUrl(article);
     const excerpt = article.excerpt ? '\n' + article.excerpt.substring(0, 150) + '...' : '';
     const text = encodeURIComponent('*' + article.title + '*' + excerpt + '\n\n' + url);
     
@@ -392,20 +417,21 @@ function shareOnWhatsApp(article) {
 }
 
 function shareOnReddit(article) {
-    const url = encodeURIComponent(window.location.href);
+    const url = encodeURIComponent(getArticleUrl(article));
     const title = encodeURIComponent(article.title);
     window.open(`https://www.reddit.com/submit?url=${url}&title=${title}`, '_blank', 'width=600,height=500');
     closeShareDropdown();
 }
 
 function copyArticleLink() {
-    navigator.clipboard.writeText(window.location.href).then(() => {
+    const link = getArticleUrl(state.selectedArticle);
+    navigator.clipboard.writeText(link).then(() => {
         showToast('Link copied to clipboard!');
         closeShareDropdown();
     }).catch(() => {
         // Fallback for older browsers
         const textArea = document.createElement('textarea');
-        textArea.value = window.location.href;
+        textArea.value = link;
         document.body.appendChild(textArea);
         textArea.select();
         document.execCommand('copy');
@@ -688,7 +714,7 @@ function loadMoreArticles() {
 
 function getAllTags() {
     const tags = new Set();
-    articles.forEach(article => {
+    getPublishedArticles().forEach(article => {
         if (article.tags) {
             article.tags.forEach(tag => tags.add(tag));
         }
@@ -698,7 +724,7 @@ function getAllTags() {
 
 function getAllAuthors() {
     const authors = new Set();
-    articles.forEach(article => {
+    getPublishedArticles().forEach(article => {
         if (article.author) {
             authors.add(article.author);
         }
@@ -809,11 +835,78 @@ function getCategories() {
     return ['All', ...(SITE_CONFIG?.categories || ['Design', 'Culture', 'Fiction', 'Food', 'Essays', 'Environment', 'Technology'])];
 }
 
+// Number of published articles per category.
+function getCategoryCounts() {
+    const counts = {};
+    getPublishedArticles().forEach(function(a) {
+        if (a.category) counts[a.category] = (counts[a.category] || 0) + 1;
+    });
+    return counts;
+}
+
+function categoryHasArticles(category) {
+    return !!getCategoryCounts()[category];
+}
+
+// Category tabs shown to readers: only categories with published articles.
+function getPublicCategories() {
+    const counts = getCategoryCounts();
+    const configured = getCategories().filter(function(c) { return c !== 'All'; });
+    const extra = Object.keys(counts).filter(function(c) { return configured.indexOf(c) === -1; }).sort();
+    return ['All'].concat(configured.filter(function(c) { return counts[c]; }), extra);
+}
+
+// =============================================
+// ARTICLE URLS (/article/<slug>/ — see slug.js and scripts/build.mjs)
+// =============================================
+
+let slugCache = null;
+
+function getSlugMap() {
+    if (!slugCache) {
+        slugCache = window.InkSlug ? window.InkSlug.assignSlugs(getPublishedArticles()) : {};
+    }
+    return slugCache;
+}
+
+function getArticleSlug(article) {
+    return article ? (getSlugMap()[article.id] || null) : null;
+}
+
+// Public, shareable URL of an article, e.g. https://inkandpaper.work/article/my-story/
+function getArticleUrl(article) {
+    const slug = getArticleSlug(article);
+    if (slug) return window.InkSlug.articleUrl(slug);
+    return SITE_URL + '/#/article/' + (article ? article.id : '');
+}
+
+// Find an article by its Firebase id or by its slug.
+function findArticle(key) {
+    if (!key) return undefined;
+    try { key = decodeURIComponent(key); } catch (e) { /* keep raw key */ }
+    const byId = articles.find(function(a) { return a.id === key; });
+    if (byId) return byId;
+    const map = getSlugMap();
+    const id = Object.keys(map).find(function(k) { return map[k] === key; });
+    return id ? articles.find(function(a) { return a.id === id; }) : undefined;
+}
+
+// On a static article page (/article/<slug>/), returns the slug.
+function getPathArticleKey() {
+    const m = window.location.pathname.match(/^\/article\/([^\/]+)\/?$/);
+    return m ? m[1] : null;
+}
+
+function isOnSiteRoot() {
+    const p = window.location.pathname;
+    return p === '/' || p === '/index.html';
+}
+
 // =============================================
 // ROUTER
 // =============================================
 
-function handleRoute() {
+function handleRoute(options) {
     const hash = window.location.hash || '#/';
     const siteName = SITE_CONFIG?.siteName || 'Ink & Paper';
     
@@ -850,11 +943,12 @@ function handleRoute() {
             state.currentView = 'submit';
             document.title = 'Submit Your Story — ' + siteName;
             resetMetaTags();
-        } else if (hash.startsWith('#/article/')) {
-            const id = hash.split('/')[2];
-            state.selectedArticle = articles.find(a => a.id === id);
+        } else if (hash.startsWith('#/article/') || ((hash === '#/' || hash === '#') && getPathArticleKey())) {
+            const key = hash.startsWith('#/article/') ? hash.split('/')[2] : getPathArticleKey();
+            state.selectedArticle = findArticle(key);
             state.currentView = 'detail';
             if (state.selectedArticle) {
+                const id = state.selectedArticle.id;
                 document.title = state.selectedArticle.title + ' — ' + siteName;
                 // Update all meta tags for social sharing & SEO
                 updateMetaTags(state.selectedArticle);
@@ -864,7 +958,8 @@ function handleRoute() {
                 loadArticleComments(id);
                 trackReadingHistory(state.selectedArticle);
                 setTimeout(() => setupScrollTracking(id), 100);
-            } else {
+            } else if (!state.loading) {
+                // (While articles are still loading, keep the current title.)
                 document.title = 'Article Not Found — ' + siteName;
             }
         } else {
@@ -874,8 +969,8 @@ function handleRoute() {
         }
     }
     
-    // Scroll to top on navigation
-    window.scrollTo(0, 0);
+    // Scroll to top on navigation (not when re-routing after data loads)
+    if (!(options && options.keepScroll)) window.scrollTo(0, 0);
     
     render();
 }
@@ -891,7 +986,8 @@ function updateMetaTags(article) {
     if (!article) return;
     
     const siteName = SITE_CONFIG?.siteName || 'Ink & Paper';
-    const url = window.location.href;
+    const url = getArticleUrl(article);
+    setCanonical(url);
     
     // Title
     document.title = article.title + ' — ' + siteName;
@@ -918,6 +1014,16 @@ function updateMetaTags(article) {
     
     // JSON-LD structured data
     updateStructuredData(article);
+}
+
+function setCanonical(url) {
+    let link = document.querySelector('link[rel="canonical"]');
+    if (!link) {
+        link = document.createElement('link');
+        link.setAttribute('rel', 'canonical');
+        document.head.appendChild(link);
+    }
+    link.setAttribute('href', url);
 }
 
 function setMetaTag(attr, name, content) {
@@ -963,7 +1069,7 @@ function updateStructuredData(article) {
         'dateModified': article.date,
         'mainEntityOfPage': {
             '@type': 'WebPage',
-            '@id': window.location.href
+            '@id': getArticleUrl(article)
         },
         'inLanguage': 'en',
         'isAccessibleForFree': true,
@@ -1003,6 +1109,10 @@ function resetMetaTags() {
     setMetaTag('property', 'og:title', siteName + ' — Stories & Articles');
     setMetaTag('property', 'og:description', tagline);
     setMetaTag('property', 'og:type', 'website');
+    setMetaTag('property', 'og:url', SITE_URL + '/');
+    setMetaTag('property', 'og:image', DEFAULT_OG_IMAGE);
+    setMetaTag('name', 'twitter:image', DEFAULT_OG_IMAGE);
+    setCanonical(SITE_URL + '/');
     setMetaTag('name', 'twitter:title', siteName + ' — Stories & Articles');
     setMetaTag('name', 'twitter:description', tagline);
     updateMetaDescription(tagline);
@@ -1013,6 +1123,21 @@ function resetMetaTags() {
 }
 
 function navigate(path) {
+    if (!isOnSiteRoot()) {
+        // On a static article page: go back to the app at the site root,
+        // carrying over a chosen category filter.
+        try {
+            if (state.selectedCategory && state.selectedCategory !== 'All') {
+                sessionStorage.setItem('pendingCategory', state.selectedCategory);
+            }
+        } catch (e) { /* storage unavailable */ }
+        window.location.href = '/' + path;
+        return;
+    }
+    if (window.location.hash === path) {
+        handleRoute();
+        return;
+    }
     window.location.hash = path;
 }
 
@@ -1025,7 +1150,75 @@ function adminNavigate(subPath) {
 // =============================================
 
 function handleLogout() {
+    if (window.firebase && firebase.auth && state.adminUser) {
+        firebase.auth().signOut().catch(function(e) { console.error('Sign-out failed:', e); });
+    }
     navigate('#/');
+}
+
+// =============================================
+// ADMIN SIGN-IN (Firebase Authentication)
+// =============================================
+// Drafts, submissions and subscribers are only readable by the admin account
+// named in database.rules.json, so the admin area asks for a sign-in.
+
+function initAuth() {
+    if (!(window.firebase && firebase.auth)) {
+        state.authReady = true;
+        return;
+    }
+    firebase.auth().onAuthStateChanged(function(user) {
+        const wasSignedIn = !!state.adminUser;
+        state.adminUser = user || null;
+        state.authReady = true;
+        if (user && !wasSignedIn) {
+            loadArticles(true);
+            loadSubmissions();
+            loadSubscribers();
+        } else if (!user && wasSignedIn) {
+            loadArticles(false);
+            stopAdminData();
+        }
+        render();
+    });
+}
+
+function handleAdminLogin(event) {
+    if (event) event.preventDefault();
+    const email = document.getElementById('adminEmail')?.value?.trim();
+    const password = document.getElementById('adminPassword')?.value || '';
+    const button = document.getElementById('adminLoginBtn');
+    if (!email || !password) {
+        showToast('Enter your email and password.');
+        return;
+    }
+    if (button) { button.disabled = true; button.textContent = 'Signing in…'; }
+    firebase.auth().signInWithEmailAndPassword(email, password).catch(function(error) {
+        console.error('Sign-in failed:', error);
+        const code = error && error.code || '';
+        let message = 'Sign-in failed. Please try again.';
+        if (code === 'auth/too-many-requests') message = 'Too many attempts. Wait a few minutes and try again.';
+        else if (code === 'auth/network-request-failed') message = 'Network error. Check your connection.';
+        else if (code.indexOf('auth/') === 0) message = 'Incorrect email or password.';
+        showToast(message);
+        if (button) { button.disabled = false; button.textContent = 'Sign in'; }
+    });
+}
+
+function renderAdminLogin() {
+    let body;
+    if (!state.authReady) {
+        body = '<p class="login-subtitle">Checking sign-in…</p>';
+    } else if (!(window.firebase && firebase.auth)) {
+        body = '<p class="login-subtitle">Sign-in could not load. Check your connection and refresh the page.</p>';
+    } else {
+        body = '<p class="login-subtitle">Sign in with the Ink &amp; Paper admin account.</p>' +
+            '<form id="adminLoginForm" onsubmit="handleAdminLogin(event)" style="margin-top: 1.5rem; display: flex; flex-direction: column; gap: 1rem; text-align: left;">' +
+            '<div class="form-group"><label class="form-label" for="adminEmail">Email</label><input class="form-input" type="email" id="adminEmail" autocomplete="username" required></div>' +
+            '<div class="form-group"><label class="form-label" for="adminPassword">Password</label><input class="form-input" type="password" id="adminPassword" autocomplete="current-password" required></div>' +
+            '<button type="submit" class="btn-primary" id="adminLoginBtn">Sign in</button></form>';
+    }
+    return '<div class="login-container"><div class="login-card"><div class="login-icon" style="background: var(--admin-accent-soft); color: var(--admin-accent);">' + icons.lock + '</div><h1 class="login-title">Admin sign-in</h1>' + body + '<br><button class="btn-secondary" onclick="navigate(\'#/\')">← Back to Site</button></div></div>';
 }
 
 function toggleTheme() {
@@ -1063,7 +1256,8 @@ function handleFilterStatus(value) {
 }
 
 function viewArticle(id) {
-    navigate('#/article/' + id);
+    const article = articles.find(function(a) { return a.id === id; });
+    navigate('#/article/' + (getArticleSlug(article) || id));
 }
 
 function startNewArticle() {
@@ -1137,6 +1331,8 @@ async function saveArticle(status) {
 
 // Check for scheduled articles that should now be published
 function checkScheduledArticles() {
+    // Only the signed-in admin can see (and publish) scheduled articles.
+    if (!state.adminUser) return;
     const now = new Date();
     articles.forEach(async function(article) {
         if (article.status === 'scheduled' && article.scheduledDate) {
@@ -1266,8 +1462,21 @@ function togglePreview() {
 let submissions = [];
 let subscribers = [];
 
+let submissionsQuery = null;
+let subscribersQuery = null;
+
+function stopAdminData() {
+    if (submissionsQuery) submissionsQuery.off();
+    if (subscribersQuery) subscribersQuery.off();
+    submissionsQuery = subscribersQuery = null;
+    submissions = [];
+    subscribers = [];
+}
+
 function loadSubmissions() {
-    db.ref('submissions').orderByChild('date').on('value', function(snapshot) {
+    if (submissionsQuery) submissionsQuery.off();
+    submissionsQuery = db.ref('submissions').orderByChild('date');
+    submissionsQuery.on('value', function(snapshot) {
         const data = snapshot.val();
         if (data) {
             submissions = Object.keys(data).map(function(key) {
@@ -1281,7 +1490,9 @@ function loadSubmissions() {
 }
 
 function loadSubscribers() {
-    db.ref('subscribers').orderByChild('date').on('value', function(snapshot) {
+    if (subscribersQuery) subscribersQuery.off();
+    subscribersQuery = db.ref('subscribers').orderByChild('date');
+    subscribersQuery.on('value', function(snapshot) {
         const data = snapshot.val();
         if (data) {
             subscribers = Object.keys(data).map(function(key) {
@@ -1407,15 +1618,22 @@ function getRelatedArticles(article, count) {
 function renderPublicHeader() {
     const siteName = SITE_CONFIG?.siteName || 'Ink & Paper';
     const themeIcon = state.publicTheme === 'light' ? icons.moon : icons.sun;
-    return '<header class="header" role="banner"><div class="header-inner"><div class="logo" onclick="navigate(\'#/\')" role="link" tabindex="0" aria-label="Go to homepage"><img src="./logo.png" alt="' + siteName + ' Stories - Home" class="logo-image"></div><nav class="nav" role="navigation" aria-label="Main navigation"><span class="nav-link ' + (state.currentView === 'home' ? 'active' : '') + '" onclick="navigate(\'#/\')" role="link" tabindex="0">Home</span><span class="nav-link ' + (state.currentView === 'articles' ? 'active' : '') + '" onclick="navigate(\'#/articles\')" role="link" tabindex="0">Articles</span><span class="nav-link" onclick="filterByCategory(\'Fiction\'); navigate(\'#/articles\')" role="link" tabindex="0">Stories</span><span class="nav-link" onclick="filterByCategory(\'Essays\'); navigate(\'#/articles\')" role="link" tabindex="0">Essays</span><span class="nav-link ' + (state.currentView === 'submit' ? 'active' : '') + '" onclick="navigate(\'#/submit\')" role="link" tabindex="0">Submit</span></nav><div class="header-actions"><button class="theme-toggle" onclick="togglePublicTheme()" title="Toggle theme" aria-label="Toggle dark/light theme">' + themeIcon + '</button><button class="mobile-menu-btn" onclick="toggleMobileMenu()" aria-label="Toggle navigation menu" aria-expanded="' + state.showMobileMenu + '"><div class="hamburger"></div></button></div></div>' + (state.showMobileMenu ? '<div class="mobile-menu" role="navigation" aria-label="Mobile navigation"><span class="nav-link" onclick="navigate(\'#/\')" role="link" tabindex="0">Home</span><span class="nav-link" onclick="navigate(\'#/articles\')" role="link" tabindex="0">Articles</span><span class="nav-link" onclick="filterByCategory(\'Fiction\'); navigate(\'#/articles\')" role="link" tabindex="0">Stories</span><span class="nav-link" onclick="filterByCategory(\'Essays\'); navigate(\'#/articles\')" role="link" tabindex="0">Essays</span><span class="nav-link" onclick="navigate(\'#/submit\')" role="link" tabindex="0">Submit</span></div>' : '') + '</header>';
+    // Only link to categories that have published articles.
+    const storiesLink = categoryHasArticles('Fiction') ? '<span class="nav-link" onclick="filterByCategory(\'Fiction\'); navigate(\'#/articles\')" role="link" tabindex="0">Stories</span>' : '';
+    const essaysLink = categoryHasArticles('Essays') ? '<span class="nav-link" onclick="filterByCategory(\'Essays\'); navigate(\'#/articles\')" role="link" tabindex="0">Essays</span>' : '';
+    return '<header class="header" role="banner"><div class="header-inner"><div class="logo" onclick="navigate(\'#/\')" role="link" tabindex="0" aria-label="Go to homepage"><img src="/logo.png" alt="' + siteName + ' Stories - Home" class="logo-image"></div><nav class="nav" role="navigation" aria-label="Main navigation"><span class="nav-link ' + (state.currentView === 'home' ? 'active' : '') + '" onclick="navigate(\'#/\')" role="link" tabindex="0">Home</span><span class="nav-link ' + (state.currentView === 'articles' ? 'active' : '') + '" onclick="navigate(\'#/articles\')" role="link" tabindex="0">Articles</span>' + storiesLink + '' + essaysLink + '<span class="nav-link ' + (state.currentView === 'submit' ? 'active' : '') + '" onclick="navigate(\'#/submit\')" role="link" tabindex="0">Submit</span></nav><div class="header-actions"><button class="theme-toggle" onclick="togglePublicTheme()" title="Toggle theme" aria-label="Toggle dark/light theme">' + themeIcon + '</button><button class="mobile-menu-btn" onclick="toggleMobileMenu()" aria-label="Toggle navigation menu" aria-expanded="' + state.showMobileMenu + '"><div class="hamburger"></div></button></div></div>' + (state.showMobileMenu ? '<div class="mobile-menu" role="navigation" aria-label="Mobile navigation"><span class="nav-link" onclick="navigate(\'#/\')" role="link" tabindex="0">Home</span><span class="nav-link" onclick="navigate(\'#/articles\')" role="link" tabindex="0">Articles</span>' + storiesLink + '' + essaysLink + '<span class="nav-link" onclick="navigate(\'#/submit\')" role="link" tabindex="0">Submit</span></div>' : '') + '</header>';
 }
 
 function renderPublicFooter() {
     const siteName = SITE_CONFIG?.siteName || 'Ink & Paper';
     const tagline = SITE_CONFIG?.siteTagline || 'Untold stories from Kenya and beyond.';
+    // Only link to categories that have published articles.
+    const footerCategoryLinks = ['Fiction', 'Essays', 'Culture', 'Design'].filter(categoryHasArticles).map(function(cat) {
+        return '<li><a href="/#/articles" onclick="filterByCategory(\'' + cat + '\'); navigate(\'#/articles\'); return false;">' + cat + '</a></li>';
+    }).join('');
     return '<div class="newsletter-banner"><div class="newsletter-inner"><div class="newsletter-text"><h3 class="newsletter-title">Get untold stories in your inbox</h3><p class="newsletter-subtitle">Weekly essays, fiction, and African perspectives — delivered every Friday.</p></div><div class="newsletter-form"><input type="email" class="newsletter-input" placeholder="Your email address" id="newsletterEmail"><button class="newsletter-btn" onclick="handleNewsletterSignup()">Subscribe</button></div></div></div>' +
-    '<div class="writer-cta-banner"><div class="writer-cta-inner"><div class="writer-cta-badge">✍️ OPEN CALL</div><h3 class="writer-cta-title">Be our Writer of the Week</h3><p class="writer-cta-text">We celebrate the best voices from East Africa and beyond. Submit your story, essay, or fiction piece — our favourite each week receives a featured spotlight and a Writer of the Week certificate.</p><a href="mailto:worldstories001@gmail.com?subject=Writer%20of%20the%20Week%20Submission" class="writer-cta-btn">Submit Your Writing →</a></div></div>' +
-    '<footer class="footer"><div class="footer-inner"><div><div class="footer-brand">' + siteName.replace('&', '<span>&</span>') + '</div><p class="footer-text">' + tagline + '</p><p class="footer-text footer-origin">Voices from East Africa & beyond</p></div><div><h4 class="footer-title">Explore</h4><ul class="footer-links"><li><a href="#" onclick="filterByCategory(\'Fiction\'); navigate(\'#/articles\'); return false;">Fiction</a></li><li><a href="#" onclick="filterByCategory(\'Essays\'); navigate(\'#/articles\'); return false;">Essays</a></li><li><a href="#" onclick="filterByCategory(\'Culture\'); navigate(\'#/articles\'); return false;">Culture</a></li><li><a href="#" onclick="filterByCategory(\'Design\'); navigate(\'#/articles\'); return false;">Design</a></li><li><a href="#" onclick="navigate(\'#/about\'); return false;">About</a></li></ul></div><div><h4 class="footer-title">Connect</h4><div class="social-links"><a href="https://www.instagram.com/__ink_and_paper/" target="_blank" rel="noopener" class="social-icon" title="Follow us on Instagram" aria-label="Instagram"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/></svg></a><a href="https://x.com/StoriesWor80645" target="_blank" rel="noopener" class="social-icon" title="Follow us on X" aria-label="X (Twitter)"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a><a href="https://www.reddit.com/user/Equivalent-Toe7441/" target="_blank" rel="noopener" class="social-icon" title="Follow us on Reddit" aria-label="Reddit"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 0A12 12 0 000 12a12 12 0 0012 12 12 12 0 0012-12A12 12 0 0012 0zm5.01 4.744c.688 0 1.25.561 1.25 1.249a1.25 1.25 0 01-2.498.056l-2.597-.547-.8 3.747c1.824.07 3.48.632 4.674 1.488.308-.309.73-.491 1.207-.491.968 0 1.754.786 1.754 1.754 0 .716-.435 1.333-1.01 1.614a3.111 3.111 0 01.042.52c0 2.694-3.13 4.87-7.004 4.87-3.874 0-7.004-2.176-7.004-4.87 0-.183.015-.366.043-.534A1.748 1.748 0 014.028 12c0-.968.786-1.754 1.754-1.754.463 0 .898.196 1.207.49 1.207-.883 2.878-1.43 4.744-1.487l.885-4.182a.342.342 0 01.14-.197.35.35 0 01.238-.042l2.906.617a1.214 1.214 0 011.108-.701zM9.25 12C8.561 12 8 12.562 8 13.25c0 .687.561 1.248 1.25 1.248.687 0 1.248-.561 1.248-1.249 0-.688-.561-1.249-1.249-1.249zm5.5 0c-.687 0-1.248.561-1.248 1.25 0 .687.561 1.248 1.249 1.248.688 0 1.249-.561 1.249-1.249 0-.687-.562-1.249-1.25-1.249zm-5.466 3.99a.327.327 0 00-.231.094.33.33 0 000 .463c.842.842 2.484.913 2.961.913.477 0 2.105-.056 2.961-.913a.361.361 0 00.029-.463.33.33 0 00-.464 0c-.547.533-1.684.73-2.512.73-.828 0-1.979-.196-2.512-.73a.326.326 0 00-.232-.095z"/></svg></a><a href="mailto:worldstories001@gmail.com" class="social-icon" title="Email us" aria-label="Email"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg></a></div></div></div><div class="footer-bottom">© ' + new Date().getFullYear() + ' ' + siteName + ' Stories. All rights reserved.</div></footer>';
+    '<div class="writer-cta-banner"><div class="writer-cta-inner"><div class="writer-cta-badge">✍️ OPEN CALL</div><h3 class="writer-cta-title">Be our Writer of the Week</h3><p class="writer-cta-text">We celebrate the best voices from East Africa and beyond. Submit your story, essay, or fiction piece — our favourite each week receives a featured spotlight and a Writer of the Week certificate.</p><a href="/#/submit" onclick="navigate(\'#/submit\'); return false;" class="writer-cta-btn">Submit Your Writing →</a></div></div>' +
+    '<footer class="footer"><div class="footer-inner"><div><div class="footer-brand">' + siteName.replace('&', '<span>&</span>') + '</div><p class="footer-text">' + tagline + '</p><p class="footer-text footer-origin">Voices from East Africa & beyond</p></div><div><h4 class="footer-title">Explore</h4><ul class="footer-links">' + footerCategoryLinks + '<li><a href="#" onclick="navigate(\'#/about\'); return false;">About</a></li></ul></div><div><h4 class="footer-title">Connect</h4><div class="social-links"><a href="https://www.instagram.com/__ink_and_paper/" target="_blank" rel="noopener" class="social-icon" title="Follow us on Instagram" aria-label="Instagram"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/></svg></a><a href="https://x.com/StoriesWor80645" target="_blank" rel="noopener" class="social-icon" title="Follow us on X" aria-label="X (Twitter)"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a><a href="https://www.reddit.com/user/Equivalent-Toe7441/" target="_blank" rel="noopener" class="social-icon" title="Follow us on Reddit" aria-label="Reddit"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 0A12 12 0 000 12a12 12 0 0012 12 12 12 0 0012-12A12 12 0 0012 0zm5.01 4.744c.688 0 1.25.561 1.25 1.249a1.25 1.25 0 01-2.498.056l-2.597-.547-.8 3.747c1.824.07 3.48.632 4.674 1.488.308-.309.73-.491 1.207-.491.968 0 1.754.786 1.754 1.754 0 .716-.435 1.333-1.01 1.614a3.111 3.111 0 01.042.52c0 2.694-3.13 4.87-7.004 4.87-3.874 0-7.004-2.176-7.004-4.87 0-.183.015-.366.043-.534A1.748 1.748 0 014.028 12c0-.968.786-1.754 1.754-1.754.463 0 .898.196 1.207.49 1.207-.883 2.878-1.43 4.744-1.487l.885-4.182a.342.342 0 01.14-.197.35.35 0 01.238-.042l2.906.617a1.214 1.214 0 011.108-.701zM9.25 12C8.561 12 8 12.562 8 13.25c0 .687.561 1.248 1.25 1.248.687 0 1.248-.561 1.248-1.249 0-.688-.561-1.249-1.249-1.249zm5.5 0c-.687 0-1.248.561-1.248 1.25 0 .687.561 1.248 1.249 1.248.688 0 1.249-.561 1.249-1.249 0-.687-.562-1.249-1.25-1.249zm-5.466 3.99a.327.327 0 00-.231.094.33.33 0 000 .463c.842.842 2.484.913 2.961.913.477 0 2.105-.056 2.961-.913a.361.361 0 00.029-.463.33.33 0 00-.464 0c-.547.533-1.684.73-2.512.73-.828 0-1.979-.196-2.512-.73a.326.326 0 00-.232-.095z"/></svg></a><a href="mailto:worldstories001@gmail.com" class="social-icon" title="Email us" aria-label="Email"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg></a></div></div></div><div class="footer-bottom">© ' + new Date().getFullYear() + ' ' + siteName + ' Stories. All rights reserved.</div></footer>';
 }
 
 function renderHomePage() {
@@ -1472,8 +1690,9 @@ function renderHomePage() {
 }
 
 function renderArticlesPage() {
+    const categories = getPublicCategories();
+    if (categories.indexOf(state.selectedCategory) === -1) state.selectedCategory = 'All';
     const filtered = getFilteredArticles();
-    const categories = getCategories();
     const allTags = getAllTags();
     const allAuthors = getAllAuthors();
     const hasActiveFilters = state.filterAuthor || state.filterDateFrom || state.filterDateTo || state.filterTags.length > 0;
@@ -1944,7 +2163,7 @@ function generateCertificatePreview() {
     const preview = document.getElementById('certPreviewContent');
     if (preview) {
         preview.innerHTML = '<div class="cert-corner tl"></div><div class="cert-corner tr"></div><div class="cert-corner bl"></div><div class="cert-corner br"></div>' +
-            '<img src="./logo.png" alt="Logo" class="cert-logo" onerror="this.style.display=\'none\'">' +
+            '<img src="/logo.png" alt="Logo" class="cert-logo" onerror="this.style.display=\'none\'">' +
             '<div class="cert-label">WRITER OF THE WEEK</div>' +
             '<div class="cert-main-title">Certificate of Recognition</div>' +
             '<div class="cert-divider"></div>' +
@@ -2056,7 +2275,7 @@ function renderCertificate() {
     
     html += '<div class="cert-preview-panel"><div class="editor-card"><div class="editor-card-title">Preview</div><div class="cert-preview-frame"><div class="cert-preview-inner" id="certPreviewContent">';
     html += '<div class="cert-corner tl"></div><div class="cert-corner tr"></div><div class="cert-corner bl"></div><div class="cert-corner br"></div>';
-    html += '<img src="./logo.png" alt="Logo" class="cert-logo" onerror="this.style.display=\'none\'">';
+    html += '<img src="/logo.png" alt="Logo" class="cert-logo" onerror="this.style.display=\'none\'">';
     html += '<div class="cert-label">WRITER OF THE WEEK</div>';
     html += '<div class="cert-main-title">Certificate of Recognition</div>';
     html += '<div class="cert-divider"></div>';
@@ -2144,6 +2363,8 @@ function render() {
     const app = document.getElementById('app');
     
     if (state.loading) {
+        // Static article page: keep the pre-rendered article until data arrives.
+        if (app.hasAttribute('data-prerendered')) return;
         app.innerHTML = '<div class="skeleton-page">' +
             '<div class="skeleton-header"><div class="skeleton-logo skeleton-pulse"></div><div class="skeleton-nav"><div class="skeleton-nav-item skeleton-pulse"></div><div class="skeleton-nav-item skeleton-pulse"></div><div class="skeleton-nav-item skeleton-pulse"></div></div></div>' +
             '<div class="skeleton-hero"><div class="skeleton-hero-title skeleton-pulse"></div><div class="skeleton-hero-subtitle skeleton-pulse"></div></div>' +
@@ -2160,6 +2381,11 @@ function render() {
         if (state.currentView === 'accessDenied') {
             app.className = 'admin-site admin-' + state.adminTheme;
             app.innerHTML = renderAccessDenied();
+        } else if (!state.adminUser) {
+            // Don't wipe what the admin is typing on background data updates.
+            if (state.authReady && document.getElementById('adminLoginForm')) return;
+            app.className = 'admin-site admin-' + state.adminTheme;
+            app.innerHTML = renderAdminLogin();
         } else {
             app.className = 'admin-site admin-' + state.adminTheme;
             let content = '';
@@ -2177,6 +2403,7 @@ function render() {
         }
     } else {
         app.className = 'public-site public-' + state.publicTheme;
+        app.removeAttribute('data-prerendered');
         let content = '';
         switch (state.currentView) {
             case 'articles': content = renderArticlesPage(); break;
@@ -2210,11 +2437,19 @@ document.addEventListener('DOMContentLoaded', function() {
         return;
     }
     
-    // Load data
-    loadArticles();
+    // Category chosen on a static article page before coming back to the app
+    try {
+        const pendingCategory = sessionStorage.getItem('pendingCategory');
+        if (pendingCategory) {
+            state.selectedCategory = pendingCategory;
+            sessionStorage.removeItem('pendingCategory');
+        }
+    } catch (e) { /* storage unavailable */ }
+    
+    // Load data (submissions & subscribers load after the admin signs in)
+    loadArticles(false);
     loadAnalytics();
-    loadSubmissions();
-    loadSubscribers();
+    initAuth();
     
     // Setup routing
     window.addEventListener('hashchange', handleRoute);

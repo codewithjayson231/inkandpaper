@@ -1,0 +1,100 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "articles": {
+      ".indexOn": ["status"],
+      ".read": "auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2' || (query.orderByChild === 'status' && query.equalTo === 'published')",
+      ".write": "auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2'",
+      "$articleId": {
+        ".read": "data.child('status').val() === 'published'",
+        "views": {
+          ".write": "data.parent().child('status').val() === 'published'",
+          ".validate": "newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1 || (auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2' && newData.isNumber())"
+        }
+      }
+    },
+
+    "analytics": {
+      ".read": true,
+      ".write": "auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2'",
+      "totalVisits": {
+        ".write": true,
+        ".validate": "newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1 || (auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2' && newData.isNumber())"
+      },
+      "dailyVisits": {
+        "$day": {
+          ".write": "$day.matches(/^\\d{4}-\\d{2}-\\d{2}$/)",
+          ".validate": "newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1 || (auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2' && newData.isNumber())"
+        }
+      }
+    },
+
+    "likes": {
+      ".read": true,
+      "$articleId": {
+        ".write": true,
+        ".validate": "newData.isNumber() && newData.val() >= 0 && (newData.val() === (data.exists() ? data.val() : 0) + 1 || newData.val() === (data.exists() ? data.val() : 0) - 1 || newData.val() === 0)"
+      }
+    },
+
+    "reactions": {
+      ".read": true,
+      "$articleId": {
+        "$type": {
+          ".write": "$type === 'clap' || $type === 'fire' || $type === 'idea' || $type === 'heart'",
+          ".validate": "newData.isNumber() && newData.val() >= 0 && (newData.val() === (data.exists() ? data.val() : 0) + 1 || newData.val() === (data.exists() ? data.val() : 0) - 1 || newData.val() === 0)"
+        }
+      }
+    },
+
+    "comments": {
+      ".read": true,
+      ".write": "auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2'",
+      "$articleId": {
+        ".indexOn": ["timestamp"],
+        "$commentId": {
+          ".write": "!data.exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['name', 'text', 'timestamp'])",
+          "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 50" },
+          "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2000" },
+          "timestamp": { ".validate": "newData.isNumber() && newData.val() <= now + 60000" },
+          "date": { ".validate": "newData.isString() && newData.val().length <= 40" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+
+    "submissions": {
+      ".read": "auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2'",
+      ".write": "auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2'",
+      ".indexOn": ["date"],
+      "$submissionId": {
+        ".write": "!data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['name', 'email', 'title', 'content', 'date'])",
+        "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 200" },
+        "email": { ".validate": "newData.isString() && newData.val().length <= 254" },
+        "title": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 300" },
+        "category": { ".validate": "newData.isString() && newData.val().length <= 50" },
+        "content": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 200000" },
+        "date": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "status": { ".validate": "newData.isString() && (newData.val() === 'pending' || auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2')" },
+        "$other": { ".validate": false }
+      }
+    },
+
+    "subscribers": {
+      ".read": "auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2'",
+      ".write": "auth != null && auth.uid === 'sAHUCRwWbvOF3Du3FhdoaLWquuq2'",
+      ".indexOn": ["date"],
+      "$subscriberId": {
+        ".write": "!data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['email', 'date'])",
+        "email": { ".validate": "newData.isString() && newData.val().length > 3 && newData.val().length <= 254" },
+        "date": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}
