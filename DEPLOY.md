@@ -111,6 +111,11 @@ Settings → Build):
 | Preview deployments | none (optional) |
 | Custom domains | inkandpaper.work, www.inkandpaper.work |
 
+Zone setting: **Caching → Configuration → Browser Cache TTL = Respect Existing
+Headers**, so browsers always check for a new version (it was 4 hours).
+The build also adds `?v=<hash>` to `app.js`, `config.js`, `slug.js` and
+`styles.css` in every page.
+
 The old Direct Upload project **inkandpaper** is no longer used. It can be
 deleted once you're happy with the new one.
 
