@@ -14,11 +14,12 @@ const firebaseConfig = {
 };
 
 // =============================================
-// ADMIN SECRET PATH (Your password in the URL)
+// ADMIN SECRET PATH
 // =============================================
-// Access admin via: yoursite.com/#/admin/3266Jayson_!
+// Access admin via: yoursite.com/#/admin/YOUR_SECRET
+// IMPORTANT: Change this to something long and unique before deploying!
 
-const ADMIN_SECRET_PATH = '3266Jayson_!';
+const ADMIN_SECRET_PATH = 'xK9m$vQ7pL2w!nR4jB8y';
 
 // =============================================
 // SITE SETTINGS
@@ -26,8 +27,8 @@ const ADMIN_SECRET_PATH = '3266Jayson_!';
 
 const SITE_CONFIG = {
     siteName: 'Ink & Paper',
-    siteTagline: 'A digital sanctuary for thoughtful writing.',
+    siteTagline: 'Untold stories from Kenya and beyond.',
     heroTitle: 'Where stories find their voice, and ideas take flight.',
     heroSubtitle: 'A curated collection of essays, fiction, and thoughtful perspectives.',
-    categories: ['Design', 'Culture', 'Fiction', 'Food', 'Essays', 'Environment', 'Technology']
+    categories: ['Design', 'Culture', 'Fiction', 'Food', 'Essays', 'Environment', 'Technology', 'Quotes']
 };
