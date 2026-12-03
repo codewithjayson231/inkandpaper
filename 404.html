@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Page not found — Ink &amp; Paper</title>
+    <meta name="robots" content="noindex, follow">
+    <link rel="icon" type="image/png" href="/logo.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700&family=Source+Sans+3:wght@300;400;500;600&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/styles.css?v=0f24b7bb7b">
+    <script>
+        // An article published after the last static build has no page yet.
+        // Send readers to the app, which can still find it by its slug.
+        (function () {
+            var m = location.pathname.match(/^\/article\/([^\/]+)\/?$/);
+            if (m) location.replace('/#/article/' + m[1]);
+        })();
+    </script>
+    <style>a.logo { text-decoration: none; }</style>
+</head>
+<body>
+    <div id="app" class="public-site public-light">
+        <header class="header" role="banner"><div class="header-inner">
+            <a class="logo" href="/" aria-label="Go to homepage"><img src="/logo.png" alt="Ink &amp; Paper Stories - Home" class="logo-image"></a>
+            <nav class="nav" role="navigation" aria-label="Main navigation">
+                <a class="nav-link" href="/">Home</a>
+                <a class="nav-link" href="/#/articles">Articles</a>
+                <a class="nav-link" href="/#/submit">Submit</a>
+            </nav>
+        </div></header>
+        <main>
+            <section class="article-detail notfound-page">
+                <div class="notfound-content">
+                    <div class="notfound-icon">📄</div>
+                    <h1 class="notfound-title">Page not found</h1>
+                    <p class="notfound-text">This page may have been moved or removed, or the link might be incorrect. But there are plenty of untold stories waiting for you.</p>
+                    <div class="notfound-actions">
+                        <a class="btn-primary" href="/#/articles">Browse All Stories</a>
+                        <a class="btn-secondary" href="/">Go Home</a>
+                    </div>
+                </div>
+            </section>
+        </main>
+        <footer class="footer"><div class="footer-bottom">© Ink &amp; Paper Stories · <a href="https://inkandpaper.work/">inkandpaper.work</a></div></footer>
+    </div>
+    <script>
+        try {
+            if (localStorage.getItem('publicTheme') === 'dark') {
+                document.getElementById('app').className = 'public-site public-dark';
+            }
+        } catch (e) {}
+    </script>
+</body>
+</html>

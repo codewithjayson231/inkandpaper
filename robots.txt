@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /#/admin
+
+# Sitemap
+Sitemap: https://inkandpaper.work/sitemap.xml
+
+# Host
+Host: https://inkandpaper.work
